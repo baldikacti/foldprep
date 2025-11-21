@@ -22,5 +22,5 @@ def main() -> None:
         sys.exit(1)
     
     if args.mode == "boltz":
-        converter = BoltzConverter()
-        converter.run(args.input_tsv, args.workdir)
+        converter = BoltzConverter(args.input_tsv, args.workdir)
+        converter.run()
