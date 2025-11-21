@@ -1,30 +1,27 @@
-import os
 import yaml
 from pathlib import Path
 
-from foldprep.utils import (
-    read_tsv,
-    process_fasta,
-    get_entry_type,
-    is_dna_sequence,
-    is_rna_sequence,
-)
+from foldprep.utils import read_tsv, process_fasta, get_entry_type, IndentedDumper
 from foldprep.uniprotfetcher import UniprotFetcher
+from foldprep.generator import OutputGenerator
 
 
-class BoltzConverter:
-    def __init__(self, tsv_file: str, workdir: str = ".") -> None:
+class BoltzConverter(OutputGenerator):
+    file_type = "yaml"
+
+    def __init__(self, tsv_file: str, workdir: str = ".", outdir: str = ".") -> None:
         self.workdir = Path(workdir)
+        self.outdir = Path(outdir)
         self.tsv_dict = read_tsv(tsv_file)
         self.base_structure = {"version": 1, "sequences": []}
 
-    def create_boltz_yaml(self, bait_entry, target_entry, output_filename):
+    def create_output(self, bait_entry, target_entry=None, output_filename=None):
         """
-        Create a Boltz YAML file for a bait-target combination.
+        Create a Boltz YAML file for a bait entry, optionally with a target entry.
 
         Args:
             bait_entry: Dictionary containing bait information
-            target_entry: Dictionary containing target information
+            target_entry: Dictionary containing target information (optional)
             output_filename: Name of the output YAML file
         """
         sequences = []
@@ -59,34 +56,35 @@ class BoltzConverter:
                 )
                 chain_id_counter += 1
 
-        # Add target entry
-        if target_entry["entry_type"] == "ccd_code":
-            sequences.append(
-                {
-                    "ligand": {
-                        "id": chr(chain_id_counter),
-                        "ccd": target_entry["sequence"],
-                    }
-                }
-            )
-            chain_id_counter += 1
-        elif target_entry["entry_type"] == "uniprot":
-            sequences.append(
-                {
-                    "protein": {
-                        "id": chr(chain_id_counter),
-                        "sequence": target_entry["sequence"],
-                    }
-                }
-            )
-            chain_id_counter += 1
-        elif target_entry["entry_type"] == "fasta_file":
-            # Handle multiple sequences from FASTA file
-            for seq in target_entry["sequence"]:
+        # Add target entry if provided
+        if target_entry is not None:
+            if target_entry["entry_type"] == "ccd_code":
                 sequences.append(
-                    {"protein": {"id": chr(chain_id_counter), "sequence": seq}}
+                    {
+                        "ligand": {
+                            "id": chr(chain_id_counter),
+                            "ccd": target_entry["sequence"],
+                        }
+                    }
                 )
                 chain_id_counter += 1
+            elif target_entry["entry_type"] == "uniprot":
+                sequences.append(
+                    {
+                        "protein": {
+                            "id": chr(chain_id_counter),
+                            "sequence": target_entry["sequence"],
+                        }
+                    }
+                )
+                chain_id_counter += 1
+            elif target_entry["entry_type"] == "fasta_file":
+                # Handle multiple sequences from FASTA file
+                for seq in target_entry["sequence"]:
+                    sequences.append(
+                        {"protein": {"id": chr(chain_id_counter), "sequence": seq}}
+                    )
+                    chain_id_counter += 1
 
         # Create the YAML structure
         structure = self.base_structure.copy()
@@ -94,47 +92,15 @@ class BoltzConverter:
 
         # Write to file
         with open(output_filename, "w") as f:
-            yaml.dump(structure, f, default_flow_style=False, sort_keys=False)
+            yaml.dump(
+                structure,
+                f,
+                default_flow_style=False,
+                sort_keys=False,
+                Dumper=IndentedDumper,
+            )
 
         print(f"Created: {output_filename}")
-
-    def generate_all_combinations(self, data, output_dir="."):
-        """
-        Generate YAML files for all bait-target combinations.
-
-        Args:
-            data: List of dictionaries containing entry information
-            output_dir: Directory to save the YAML files
-        """
-        # Create output directory if it doesn't exist
-        os.makedirs(output_dir, exist_ok=True)
-
-        # Find bait and non-bait entries
-        bait_entries = [entry for entry in data if entry["bait"] == "1"]
-        target_entries = [entry for entry in data if entry["bait"] == "0"]
-
-        print(
-            f"Found {len(bait_entries)} bait entry(ies) and {len(target_entries)} target entries"
-        )
-        print(f"Generating {len(bait_entries) * len(target_entries)} YAML files...\n")
-
-        # Generate all combinations
-        file_count = 0
-        for bait in bait_entries:
-            for target in target_entries:
-                # Create a descriptive filename
-                bait_name = bait["entry"].replace(":", "_").replace(".", "_")
-                target_name = target["entry"].replace(":", "_").replace(".", "_")
-                filename = os.path.join(
-                    output_dir, f"{bait_name}_vs_{target_name}.yaml"
-                )
-
-                self.create_boltz_yaml(bait, target, filename)
-                file_count += 1
-
-        print(
-            f"\n✓ Successfully generated {file_count} YAML files in '{output_dir}/' directory"
-        )
 
     def run(self):
         """Convert TSV to Boltz FASTA inputs."""
@@ -159,6 +125,7 @@ class BoltzConverter:
         lookup = {key["entry"]: key for key in results}
         merged = [{**d, **lookup.get(d["entry"], {})} for d in self.tsv_dict]
 
-        self.generate_all_combinations(merged)
-
-        # print(processed)
+        if all("bait" in d for d in merged):
+            self.generate_all_combinations(merged)
+        else:
+            self.generate_from_single(merged)
