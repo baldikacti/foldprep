@@ -11,3 +11,5 @@ wheels/
 
 # Misc
 examples/
+**dev.py
+.vscode/
