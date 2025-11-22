@@ -1,89 +1,84 @@
 import yaml
 from pathlib import Path
 
-from foldprep.utils import read_tsv, process_fasta, get_entry_type, IndentedDumper
+from foldprep.utils import (
+    read_tsv,
+    process_fasta,
+    get_entry_type,
+    IndentedDumper,
+    is_rna_sequence,
+    is_dna_sequence,
+)
 from foldprep.uniprotfetcher import UniprotFetcher
 from foldprep.generator import OutputGenerator
 
 
 class BoltzConverter(OutputGenerator):
+    """Convert inputs from TSV to Boltz YAML format."""
+
     file_type = "yaml"
 
-    def __init__(self, tsv_file: str, workdir: str = ".", outdir: str = ".") -> None:
+    def __init__(
+        self,
+        tsv_file: str,
+        workdir: str = ".",
+        outdir: str = ".",
+        pool_mode: bool = False,
+    ) -> None:
         self.workdir = Path(workdir)
         self.outdir = Path(outdir)
+        self.pool_mode = pool_mode
         self.tsv_dict = read_tsv(tsv_file)
         self.base_structure = {"version": 1, "sequences": []}
 
-    def create_output(self, bait_entry, target_entry=None, output_filename=None):
+    def create_output(self, entries, output_filename=None):
         """
-        Create a Boltz YAML file for a bait entry, optionally with a target entry.
+        Create a Boltz YAML file for any number of entries.
 
         Args:
-            bait_entry: Dictionary containing bait information
-            target_entry: Dictionary containing target information (optional)
+            entries: List of dictionaries containing entry information
             output_filename: Name of the output YAML file
         """
         sequences = []
         chain_id_counter = ord("A")  # Start with 'A'
 
-        # Add bait entry
-        if bait_entry["entry_type"] == "ccd_code":
-            sequences.append(
-                {
-                    "ligand": {
-                        "id": chr(chain_id_counter),
-                        "ccd": bait_entry["sequence"],
-                    }
-                }
-            )
-            chain_id_counter += 1
-        elif bait_entry["entry_type"] == "uniprot":
-            sequences.append(
-                {
-                    "protein": {
-                        "id": chr(chain_id_counter),
-                        "sequence": bait_entry["sequence"],
-                    }
-                }
-            )
-            chain_id_counter += 1
-        elif bait_entry["entry_type"] == "fasta_file":
-            # Handle multiple sequences from FASTA file
-            for seq in bait_entry["sequence"]:
-                sequences.append(
-                    {"protein": {"id": chr(chain_id_counter), "sequence": seq}}
-                )
-                chain_id_counter += 1
-
-        # Add target entry if provided
-        if target_entry is not None:
-            if target_entry["entry_type"] == "ccd_code":
+        # Process each entry
+        for entry in entries:
+            if entry["entry_type"] == "ccd_code":
                 sequences.append(
                     {
                         "ligand": {
                             "id": chr(chain_id_counter),
-                            "ccd": target_entry["sequence"],
+                            "ccd": entry["sequence"],
                         }
                     }
                 )
                 chain_id_counter += 1
-            elif target_entry["entry_type"] == "uniprot":
+            elif entry["entry_type"] == "uniprot":
                 sequences.append(
                     {
                         "protein": {
                             "id": chr(chain_id_counter),
-                            "sequence": target_entry["sequence"],
+                            "sequence": entry["sequence"],
                         }
                     }
                 )
                 chain_id_counter += 1
-            elif target_entry["entry_type"] == "fasta_file":
+            elif entry["entry_type"] == "fasta_file":
                 # Handle multiple sequences from FASTA file
-                for seq in target_entry["sequence"]:
-                    sequences.append(
-                        {"protein": {"id": chr(chain_id_counter), "sequence": seq}}
-                    )
+                for seq in entry["sequence"]:
+                    if is_dna_sequence(seq):
+                        sequences.append(
+                            {"dna": {"id": chr(chain_id_counter), "sequence": seq}}
+                        )
+                    elif is_rna_sequence(seq):
+                        sequences.append(
+                            {"rna": {"id": chr(chain_id_counter), "sequence": seq}}
+                        )
+                    else:
+                        sequences.append(
+                            {"protein": {"id": chr(chain_id_counter), "sequence": seq}}
+                        )
                     chain_id_counter += 1
 
         # Create the YAML structure
@@ -103,7 +98,6 @@ class BoltzConverter(OutputGenerator):
         print(f"Created: {output_filename}")
 
     def run(self):
-        """Convert TSV to Boltz FASTA inputs."""
         # Build Boltz dict
         for item in self.tsv_dict:
             item["entry_type"] = get_entry_type(item["entry"])
@@ -121,10 +115,18 @@ class BoltzConverter(OutputGenerator):
         fetcher = UniprotFetcher()
         results = fetcher.fetch_uniprot_sequences_batch(uniprot_ids)
 
-        # Inner join on
+        # Inner join on entry
         lookup = {key["entry"]: key for key in results}
         merged = [{**d, **lookup.get(d["entry"], {})} for d in self.tsv_dict]
 
+        # Add key for length of sequences if single entry and sum of lengths if multiple
+        for res in merged:
+            if isinstance(res["sequence"], list):
+                res["length"] = sum(len(s) for s in res["sequence"])
+            else:
+                res["length"] = len(res["sequence"])
+
+        # Generate output files
         if all("bait" in d for d in merged):
             self.generate_all_combinations(merged)
         else:

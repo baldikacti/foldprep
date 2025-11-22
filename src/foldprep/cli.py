@@ -26,6 +26,11 @@ def main() -> None:
         default="alphafold3",
         help="Output mode: alphafold3 (JSON files) or colabfold (FASTA files) or boltz (FASTA files) (default: alphafold3)",
     )
+    parser.add_argument(
+        "--pool",
+        action="store_true",
+        help="Enables pool mode (default: FALSE)",
+    )
 
     args = parser.parse_args()
 
@@ -34,5 +39,7 @@ def main() -> None:
         sys.exit(1)
 
     if args.mode == "boltz":
-        converter = BoltzConverter(args.input_tsv, args.workdir, args.output_dir)
+        converter = BoltzConverter(
+            args.input_tsv, args.workdir, args.output_dir, args.pool
+        )
         converter.run()

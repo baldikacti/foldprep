@@ -64,6 +64,13 @@ def read_tsv(filepath: Union[str, Path]) -> List[Dict[str, str]]:
 
 
 def process_fasta(fasta_file: str, workdir: str) -> Tuple[str, List[str]]:
+    """Process a FASTA file and return combined header and list of sequences.
+    Args:
+        fasta_file: Path to FASTA file
+        workdir: Working directory for relative paths
+    Returns:
+        Tuple containing combined header and list of sequences
+    """
     # [{entry, sequence}, {entry, sequence}]
     fa = read_fasta(fasta_file, workdir)
     # Extract entries and join with underscore
@@ -83,6 +90,12 @@ def read_fasta(
 
     Args:
         fasta_file: Path to FASTA file
+        workdir: Working directory for relative paths
+    Returns:
+        List of dictionaries with 'entry' and 'sequence' keys
+    Raises:
+        FileNotFoundError: If the FASTA file is not found
+        ValueError: If the FASTA file is improperly formatted
     """
     fasta_path = Path(workdir) / Path(fasta_file)
     try:
